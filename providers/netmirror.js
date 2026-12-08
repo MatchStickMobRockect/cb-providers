@@ -52,6 +52,11 @@ const DISCOVERY_DOMAINS = [
   "https://mobidetect.vip",
   "https://mobidetect.xyz"
 ];
+// ---- Home-server proxy (caching + throttling) ----
+// Set to your ZimaOS server, e.g. "http://192.168.1.50:3001". Leave "" to disable.
+const PROXY_BASE = "http://192.168.1.138:3001/";
+const PROXY_KEY = ""; // must match PROXY_KEY on the server, if you set one
+let proxyDownUntil = 0;
 let cachedApiBase = "https://tv.imgcdn.kim";
 let lastApiResolveTime = 0;
 const NEWTV_HEADERS = {
@@ -96,7 +101,7 @@ function b64Decode(str) {
   }
   return res;
 }
-function httpGet(_0) {
+function directGet(_0) {
   return __async(this, arguments, function* (url, options = {}) {
     const headers = options.headers || {};
     const timeout = options.timeout || 5e3;
@@ -141,6 +146,38 @@ function httpGet(_0) {
       }
     }
     throw new Error("No HTTP client available");
+  });
+}
+function httpGet(_0) {
+  return __async(this, arguments, function* (url, options = {}) {
+    const viaProxy = PROXY_BASE && typeof fetch === "function" && Date.now() >= proxyDownUntil && (url.includes("/newtv/") || url.includes("/checknewtv.php"));
+    if (viaProxy) {
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), (options.timeout || 5e3) + 3e3) : null;
+      try {
+        const headers = Object.assign({}, options.headers || {});
+        if (PROXY_KEY)
+          headers["X-Proxy-Key"] = PROXY_KEY;
+        const res = yield fetch(`${PROXY_BASE}/fetch?url=${encodeURIComponent(url)}`, {
+          method: "GET",
+          headers,
+          signal: controller ? controller.signal : void 0
+        });
+        if (timer)
+          clearTimeout(timer);
+        const text = yield res.text();
+        try {
+          return JSON.parse(text);
+        } catch (_) {
+          return text;
+        }
+      } catch (_) {
+        if (timer)
+          clearTimeout(timer);
+        proxyDownUntil = Date.now() + 6e4;
+      }
+    }
+    return directGet(url, options);
   });
 }
 function resolveApiBase() {
